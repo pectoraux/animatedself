@@ -1,51 +1,83 @@
 // animated-self Prisma schema.
 //
-// Phase 1 does not require a database — the live path is stateless and the
-// consent gate uses an in-process store (engine/consent.py). This schema
-// exists so Phase 2 can persist consent artifacts (binding a creator account
-// to a face-embedding hash) without a migration scramble, and so the consent
-// gate survives restarts / is auditable.
+// PostgreSQL (Neon) — switched from SQLite in the auth hardening pass so the
+// app can deploy to Vercel with a real database. The pooled connection string
+// goes in DATABASE_URL (app runtime); the direct string in DIRECT_URL
+// (migrations/schema push).
 //
-// The generic User/Post template models were removed (finding #3).
+// Auth: User has a role (USER | ADMIN) and a passwordHash. Signup creates a
+// WaitlistEntry (not a User) — the admin approves waitlist entries to create
+// real User accounts. Demo accounts are pre-seeded Users with known creds.
 
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["driverAdapters"]
 }
 
 datasource db {
-  provider = "sqlite"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
-/// A creator's account. Phase 2 wires auth (NextAuth) to this.
+/// A user account. Created by the admin from a waitlist entry, or pre-seeded
+/// (demo accounts, the real admin). role controls access; passwordHash is
+/// bcrypt-hashed (never stored or returned in API responses).
 model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  name      String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String?
+  passwordHash String
+  role         Role     @default(USER)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
-  consents  ConsentRecord[]
+  consents ConsentRecord[]
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+/// A signup request. Sign-up creates one of these (NOT a User) — the admin
+/// reviews the waitlist and creates real User accounts from approved entries.
+model WaitlistEntry {
+  id         String           @id @default(cuid())
+  email      String           @unique
+  name       String?
+  status     WaitlistStatus   @default(PENDING)
+  createdAt  DateTime         @default(now())
+  reviewedAt DateTime?
+  reviewedBy String?
+  /// When approved, the created User's id (for audit).
+  createdUserId String? @unique
+
+  @@index([status])
+}
+
+enum WaitlistStatus {
+  PENDING
+  APPROVED
+  REJECTED
 }
 
 /// Persisted liveness/consent artifact. Phase 1's engine/consent.py keeps
-/// these in memory; Phase 2 moves them here so they survive restarts and
-/// can be audited. The `faceHash` is a Phase 1 placeholder for a real
-/// ArcFace embedding (Phase 2 binds the avatar's reference image to the
-/// same embedding so only the creator can drive their own custom avatar).
+/// these in memory; the Next.js layer can persist them here when wired up.
+/// Kept from the earlier schema — unchanged by the auth pass.
 model ConsentRecord {
-  id           String   @id @default(cuid())
-  challengeId  String   @unique           // single-use, burned after verify
-  faceHash     String                      // sha256 of landmark evidence (Phase 1)
-  faceEmbedding String? @db.Text           // ArcFace vector (Phase 2)
-  issuedAt     DateTime @default(now())
-  expiresAt    DateTime
-  revokedAt    DateTime?
+  id            String    @id @default(cuid())
+  challengeId   String    @unique
+  faceHash      String
+  faceEmbedding String?
+  issuedAt      DateTime  @default(now())
+  expiresAt     DateTime
+  revokedAt     DateTime?
 
-  user         User     @relation(fields: [userId], references: [id])
-  userId       String
+  user   User   @relation(fields: [userId], references: [id])
+  userId String
 
-  createdAt    DateTime @default(now())
+  createdAt DateTime @default(now())
 
   @@index([userId])
 }

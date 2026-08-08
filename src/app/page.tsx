@@ -1,3 +1,5 @@
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 import { SiteHeader } from "@/components/architecture/site-header";
 import { Hero } from "@/components/architecture/hero";
 import { DecisionCallout } from "@/components/architecture/decision-callout";
@@ -8,26 +10,38 @@ import { ApiContracts } from "@/components/architecture/api-contracts";
 import { Consent } from "@/components/architecture/consent";
 import { Roadmap } from "@/components/architecture/roadmap";
 import { RealityCheck } from "@/components/architecture/reality-check";
-import { StudioSection } from "@/components/architecture/studio-section";
+import { StudioGate, type StudioSession } from "@/components/studio/studio-gate";
+import { AdminPanel } from "@/components/auth/admin-panel";
 import { Github, Heart } from "lucide-react";
 
 /**
  * animated-self — single-page architecture document + control-panel mockup.
  *
- * The page is a Server Component that composes section components. The only
- * client islands are: the sticky header (active-section highlight), the code
- * viewer (react-syntax-highlighter), the latency bar (no, that's actually
- * server-safe but kept as a client comp for stylistic consistency), and the
- * Studio panel (engine probe + simulated state).
+ * The page is a Server Component. The architecture / documentation sections
+ * (hero, decision, system architecture, repo tree, phase 1 MVP, API contracts,
+ * consent, roadmap, reality check) are PUBLIC — anyone can read the docs.
+ *
+ * The interactive Studio panels are gated: page.tsx calls getServerSession and
+ * passes a serializable session snapshot to <StudioGate>, which renders the
+ * StudioSection when logged in (USER or ADMIN) or a "log in to use the studio"
+ * prompt when logged out.
+ *
+ * When the session user is an ADMIN, <AdminPanel> is mounted above the
+ * architecture docs (admin-only waitlist review + account creation).
  *
  * Dark studio aesthetic, mobile-first, sticky header + sticky footer.
  */
-export default function Page() {
+export default async function Page() {
+  const session = (await getServerSession(authOptions)) as StudioSession | null;
+  const isAdmin = session?.user?.role === "ADMIN";
+
   return (
     <div className="flex min-h-screen flex-col bg-neutral-950 text-neutral-100">
       <SiteHeader />
 
       <main className="flex-1">
+        {isAdmin ? <AdminPanel /> : null}
+
         <Hero />
         <DecisionCallout />
         <SystemArchitecture />
@@ -37,7 +51,8 @@ export default function Page() {
         <Consent />
         <Roadmap />
         <RealityCheck />
-        <StudioSection />
+
+        <StudioGate session={session} />
       </main>
 
       <Footer />
